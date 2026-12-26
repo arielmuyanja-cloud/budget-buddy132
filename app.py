@@ -1124,18 +1124,65 @@ def logout():
     flash("Logged out successfully.", "info")
     return redirect(url_for('login'))
 
+APP_URL = os.environ.get("APP_URL", "https://budget-buddy132.onrender.com").rstrip("/")
+
+def reset_serializer():
+    from itsdangerous import URLSafeTimedSerializer
+    return URLSafeTimedSerializer(app.secret_key, salt="password-reset")
+
+@app.before_request
+def keep_logged_in():
+    session.permanent = True  # survive browser restarts until log out
+    # admin starts each new session on PRO; /admin/plan can still switch it
+    uid = session.get('user_id')
+    if uid and session.get('pro_checked') != uid:
+        user = User.query.get(uid)
+        if user and user.email.lower() == ADMIN_EMAIL.lower() and user.plan_tier != "PRO":
+            user.plan_tier = "PRO"
+            db.session.commit()
+        session['pro_checked'] = uid
+
 @app.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password_route():
     if request.method == 'POST':
-        email = request.form.get('email')
+        email = request.form.get('email', '').strip().lower()
         user = User.query.filter_by(email=email).first()
         if user:
-            user.reset_token = "MOCK_TOKEN_123"
-            db.session.commit()
-            flash("Password reset instructions sent to your email.", "info")
-        else:
-            flash("Email address not found.", "danger")
+            # hash tail makes the link stop working once the password changes
+            token = reset_serializer().dumps([user.id, user.password_hash[-12:]])
+            link = f"{APP_URL}/reset-password/{token}"
+            ok, info = send_email_via_resend(
+                user.email, "Reset your Budget Buddy password",
+                f'<p><a href="{link}">Set a new password</a></p><p>Expires in 1 hour.</p>')
+            if not ok:
+                logger.warning("Reset email failed: %s", info)
+        flash("If that email has an account, a reset link is on its way. Check spam too.", "info")
     return render_template('forgot_password.html')
+
+@app.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    try:
+        uid, tail = reset_serializer().loads(token, max_age=3600)
+        user = User.query.get(uid)
+        assert user and user.password_hash[-12:] == tail
+    except Exception:
+        flash("That reset link is invalid or expired.", "danger")
+        return redirect(url_for('forgot_password_route'))
+    error = ""
+    if request.method == 'POST':
+        pw = request.form.get('password', '')
+        if len(pw) >= 8:
+            user.password_hash = generate_password_hash(pw, method='scrypt')
+            db.session.commit()
+            flash("Password changed. Log in with the new one.", "success")
+            return redirect(url_for('login'))
+        error = "Use at least 8 characters."
+    return render_template_string(
+        '''<meta name="viewport" content="width=device-width, initial-scale=1">
+        <body style="font-family:sans-serif;background:#111;color:#eee;padding:24px">
+        <h2>New password</h2><p>{{ error }}</p><form method="post">
+        <input type="password" name="password" minlength="8" required style="padding:10px">
+        <button style="padding:10px 16px">Save</button></form>''', error=error)
 
 @app.route('/profile', methods=['GET', 'POST'])
 @login_required
@@ -2026,7 +2073,7 @@ def advanced_reports():
     by_cat = [{"category": k, "total": v} for k, v in by_cat_dict.items()]
     
     return render_template(
-        'advanced_reports.html', 
+        'reports.html', 
         txs=txs, 
         txns=[{"txn_date": t.date, "description": t.description, "category_name": t.category, "amount": t.amount} for t in txs],
         forecast=forecasted_exp, 
@@ -2152,7 +2199,7 @@ def refund():
 
 @app.route('/scanner')
 def scanner():
-    return render_template('statement_scanner.html')
+    return redirect(url_for('import_csv'))
 
 # --- BILLING & CHECKOUT (PADDLE & FLUTTERWAVE) ---
 @app.route('/pricing')
