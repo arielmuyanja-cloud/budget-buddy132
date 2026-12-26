@@ -539,7 +539,10 @@ footer{
       {% endif %}
 
 
-      <form method="POST" action="/login">
+      {% for category, message in get_flashed_messages(with_categories=true) %}
+<p role="alert" style="padding:10px 12px;border:1px solid currentColor;border-radius:8px;margin:0 0 14px">{{ message }}</p>
+{% endfor %}
+<form method="POST" action="/login">
 
         <div class="form-group">
 

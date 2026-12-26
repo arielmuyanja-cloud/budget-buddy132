@@ -43,14 +43,17 @@ input[type=file]{width:100%;border:1px dashed var(--border);border-radius:10px;p
 
 {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}{% endif %}{% endwith %}
 
+<p style="margin:0 0 16px"><a class="btn" href="{{ url_for('sample_audit') }}">No file handy? See a sample audit →</a></p>
+
 <div class="card">
 {% if audits_remaining > 0 %}
   <div class="count"><b>{{ audits_remaining }}</b> of {{ audit_limit }} free audits left on this browser.</div>
   <form method="post" enctype="multipart/form-data">
+    <p class="count">Only three columns are needed: <b>Date, Vendor, Amount</b>. Delete card numbers, account numbers, balances and names before uploading.</p>
     <input type="file" name="file" accept=".csv" required>
     <button class="btn primary" type="submit" style="width:100%">Run free audit →</button>
   </form>
-  <p class="fine">Works with most bank and card CSV exports. Nothing is saved or stored until you create an account.</p>
+  <p class="fine">Works with most bank and card CSV exports. Free audits are processed to show your results and are not saved to our database. <a href="/privacy"><u>Privacy policy</u></a></p>
 {% else %}
   <div class="out">
     <h2>You've used your free audits</h2>

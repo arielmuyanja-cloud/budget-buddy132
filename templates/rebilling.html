@@ -63,7 +63,7 @@ input.pct{width:70px;border:1px solid var(--border);border-radius:6px;padding:6p
 <div class="vhead"><div class="vname">Amount owed per client this month</div></div>
 <div class="vbody">
 <table><thead><tr><th>Client</th><th style="text-align:right">Owed</th></tr></thead><tbody>
-{% for name, total in client_totals.items() %}<tr><td>{{ name }}</td><td style="text-align:right;font-family:'IBM Plex Mono',monospace">{{ user.currency|default('USD') }} {{ '{:,.2f}'.format(total) }}</td></tr>{% endfor %}
+{% for c in clients if c.name in client_totals %}<tr><td>{{ c.name }} · <a href="{{ url_for('rebilling_statement', client_id=c.id) }}">Download statement</a></td><td style="text-align:right">{{ user.currency|default('USD') }} {{ '{:,.2f}'.format(client_totals[c.name]) }}</td></tr>{% endfor %}
 </tbody></table>
 </div>
 </section>
@@ -87,17 +87,17 @@ input.pct{width:70px;border:1px solid var(--border);border-radius:6px;padding:6p
 <div class="vbody">
 <table><thead><tr><th>Client</th><th>Share</th><th style="text-align:right">Owed / mo</th></tr></thead><tbody>
 {% for sp in row.splits %}<tr><td>{{ sp.client_name }}{% if not sp.confirmed %}<div class="evidence">{{ sp.evidence }}</div>{% endif %}</td><td>{{ sp.pct }}%</td><td style="text-align:right;font-family:'IBM Plex Mono',monospace">{{ user.currency|default('USD') }} {{ '{:,.2f}'.format(sp.owed) }}</td></tr>{% endfor %}
-{% if not row.splits %}<tr><td colspan="3" style="color:var(--faint)">No clients to split this across yet.</td></tr>{% endif %}
+{% if not row.splits %}<tr><td colspan="3" style="color:var(--faint)">{{ "Not re-billed." if row.skipped else "No split yet. Enter each client's share below." }}</td></tr>{% endif %}
 </tbody></table>
 
 <form method="post" action="{{ url_for('rebilling') }}">
 <input type="hidden" name="vendor_key" value="{{ row.vendor_key }}">
 <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
 {% for c in clients %}
-<div><label style="display:block;font-size:9px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">{{ c.name }} %</label><input class="pct" type="number" step="0.1" min="0" max="100" name="pct_{{ c.id }}" placeholder="0"></div>
+<div><label style="display:block;font-size:9px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">{{ c.name }} %</label><input class="pct" type="number" step="0.1" min="0" max="100" name="pct_{{ c.id }}" value="{{ '%g'|format(row.saved[c.id]) if c.id in row.saved else '' }}" placeholder="0"></div>
 {% endfor %}
 </div>
-<div class="rowaction"><button class="btn primary" type="submit">Save split for {{ row.name }}</button></div>
+<div class="rowaction"><button class="btn primary" type="submit">Save split for {{ row.name }}</button> <button class="btn" type="submit" name="skip" value="1" formnovalidate>Don't re-bill</button></div>
 </form>
 </div>
 {% endif %}

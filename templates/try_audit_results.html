@@ -50,15 +50,15 @@ h1{font:600 30px/1.2 'Source Serif 4',Georgia,serif;margin:16px 0 6px}
 </header>
 <main>
 <div class="headline">
-<span class="eyebrow">Your free audit</span>
+<span class="eyebrow">{{ "Sample audit · made-up data" if sample else "Your free audit" }}</span>
 <h1>Here's what we found.</h1>
 <p>Scanned {{ imported_count }} transaction{{ '' if imported_count == 1 else 's' }}{% if skipped_count %}, skipped {{ skipped_count }} unreadable row{{ '' if skipped_count == 1 else 's' }}{% endif %}.</p>
 </div>
 
 {% if detected_subs %}
 <div class="hero-num">
-<div class="amt">${{ '{:,.2f}'.format(total_waste) }}/mo</div>
-<div class="lbl">in software spend detected across {{ detected_subs|length }} vendor{{ '' if detected_subs|length == 1 else 's' }}</div>
+<div class="amt">${{ '{:,.2f}'.format(total_waste) }}</div>
+<div class="lbl">in software charges from {{ period }}, across {{ detected_subs|length }} vendor{{ '' if detected_subs|length == 1 else 's' }}</div>
 </div>
 
 <div class="card">
@@ -79,14 +79,14 @@ h1{font:600 30px/1.2 'Source Serif 4',Georgia,serif;margin:16px 0 6px}
 {% if out_of_audits %}
 <div class="gate">
 <h2>That was your last free audit</h2>
-<p>Create a free account to keep auditing, save these results, and unlock confidence scoring on every vendor.</p>
+<p>Create a free account to keep auditing and unlock confidence scoring on every vendor.</p>
 <a class="btn primary" href="{{ url_for('register') }}">Create free account →</a>
 </div>
 {% else %}
 <div class="count">You have <b>{{ audits_remaining }}</b> of {{ audit_limit }} free audits left.</div>
 <div style="text-align:center;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
 <a class="btn" href="{{ url_for('try_audit') }}">Run another free audit</a>
-<a class="btn gold" href="{{ url_for('register') }}">Save these results — create free account →</a>
+<a class="btn gold" href="{{ url_for('register') }}">Create free account →</a>
 </div>
 {% endif %}
 </main>
