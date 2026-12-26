@@ -36,8 +36,14 @@ def _totals(user_id):
 def simulator_home():
     user_id = session["user_id"]
     decisions = WorkspaceDecision.query.filter_by(user_id=user_id).order_by(WorkspaceDecision.updated_at.desc()).all()
+    from app import User, VendorVerification
+    from vendor_intelligence import build_subscription_report
+    checked = {v.vendor_key: v for v in VendorVerification.query.filter_by(user_id=user_id)}
+    tools = build_subscription_report(Transaction.query.filter_by(user_id=user_id).all(), checked)
     return render_template(
         "profit_simulator.html",
+        tools=[t for t in tools if t["verified_status"] != "CANCELLED"],
+        can_what_if=User.query.get(user_id).plan_tier != "FREE",
         decisions=decisions,
         totals=_totals(user_id),
         scenario_notice=SCENARIO_NOTICE,

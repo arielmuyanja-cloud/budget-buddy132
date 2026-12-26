@@ -176,7 +176,7 @@ def workspace_home():
     decisions = WorkspaceDecision.query.filter_by(user_id=user_id).order_by(WorkspaceDecision.updated_at.desc()).all()
     current_spend = round(sum(c["amount"] for c in candidates if c["is_known"]), 2)
     replacements = [c for c in candidates if c["is_known"] and c["replacement"]]
-    return render_template("decision_workspace.html", discovery=discovery, candidates=candidates, decisions=[serialize_decision(d) for d in decisions], totals=dashboard_totals(user_id), current_software_spend=current_spend, replacements=replacements)
+    return render_template("workspace.html", discovery=discovery, candidates=candidates, decisions=[serialize_decision(d) for d in decisions], totals=dashboard_totals(user_id), current_software_spend=current_spend, replacements=replacements)
 
 
 @workspace_bp.route("/api/workspace/discovery", methods=["GET"])
