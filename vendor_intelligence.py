@@ -18,6 +18,7 @@ Confidence tiers (least to most certain):
 import re
 import difflib
 from collections import defaultdict
+from statistics import median
 
 # --- Noise commonly found in bank/card statement descriptions, stripped
 # before we try to recognize the vendor underneath it ---
@@ -177,7 +178,7 @@ def build_subscription_report(transactions, verifications=None):
     verifications: dict of vendor_key -> VendorVerification row (or
     anything with a `.status` attribute) for agency-confirmed vendors.
 
-    Returns a list of dicts sorted by total monthly amount (desc):
+    Returns a list of dicts sorted by typical monthly amount (desc):
       vendor_key, name, category, amount, occurrences, confidence,
       verified_status, alternatives, sample_description, client_name
     """
@@ -197,6 +198,10 @@ def build_subscription_report(transactions, verifications=None):
     for key, entries in groups.items():
         info = VENDOR_DB[key]
         total_amount = sum(t.amount for t, _ in entries)
+        # typical month: median of what was charged in each billed month
+        by_month = defaultdict(float)
+        for t, _ in entries:
+            by_month[str(t.date)[:7]] += t.amount
         occurrences = len(entries)
         latest_tx = max(entries, key=lambda e: e[0].date)[0]
         best_match_conf = "high" if any(c == "high" for _, c in entries) else "medium"
@@ -214,7 +219,8 @@ def build_subscription_report(transactions, verifications=None):
             "vendor_key": key,
             "name": info["display_name"],
             "category": info["category"],
-            "amount": total_amount,
+            "amount": round(median(by_month.values()), 2),
+            "total": total_amount,
             "occurrences": occurrences,
             "confidence": confidence,
             "verified_status": verified_status,

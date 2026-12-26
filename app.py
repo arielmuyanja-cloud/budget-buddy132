@@ -1707,7 +1707,7 @@ def try_audit():
             flash("Couldn't find any usable transactions in that file. Try exporting a standard bank/card CSV.", "warning")
             return redirect(url_for('try_audit'))
 
-        detected_subs = build_subscription_report(transactions)
+        detected_subs = [{**x, 'amount': x['total']} for x in build_subscription_report(transactions)]  # audit page shows file totals
         total_waste = sum(s['amount'] for s in detected_subs)
 
         session['guest_audits_used'] = audits_used + 1
@@ -1743,7 +1743,7 @@ def sample_audit():
                ("Figma", 75.00), ("Canva", 30.00), ("Notion", 96.00), ("HubSpot", 450.00)]
     lines = ["Date,Vendor,Amount"] + [f"2026-{m:02d}-05,{name},{amt}" for m in (9, 10, 11) for name, amt in charges]
     transactions, imported, skipped = parse_guest_csv("\n".join(lines).encode())
-    subs = build_subscription_report(transactions)
+    subs = [{**x, 'amount': x['total']} for x in build_subscription_report(transactions)]  # audit page shows file totals
     return render_template('try_audit_results.html', sample=True, detected_subs=subs,
                            total_waste=sum(x['amount'] for x in subs), period=date_range(transactions),
                            imported_count=imported, skipped_count=skipped, out_of_audits=False,
