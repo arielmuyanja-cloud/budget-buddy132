@@ -13,6 +13,7 @@ from collections import defaultdict
 from vendor_intelligence import build_subscription_report, suggest_client_split, VENDOR_DB
 
 from flask import (
+    render_template_string,
     Flask, render_template, request, redirect, 
     url_for, flash, jsonify, session, send_file, Response, abort
 )
@@ -2393,6 +2394,26 @@ def sendwave_status():
     user = User.query.get(session['user_id'])
     payments = SendwavePayment.query.filter_by(user_id=user.id).order_by(SendwavePayment.submitted_at.desc()).all()
     return render_template('sendwave_status.html', payments=payments)
+
+@app.route('/admin/plan', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_plan():
+    """Switch your own plan to test each tier. Admin account only."""
+    user = User.query.get(session['user_id'])
+    plans = ["FREE", "STARTER", "GROWTH", "PRO"]
+    if request.method == 'POST' and request.form.get('plan') in plans:
+        user.plan_tier = request.form['plan']
+        db.session.commit()
+        return redirect(url_for('dashboard'))
+    return render_template_string(
+        '''<meta name="viewport" content="width=device-width, initial-scale=1">
+        <body style="font-family:sans-serif;background:#111;color:#eee;padding:24px">
+        <h2>Test plans</h2><p>Current: <b>{{ current }}</b></p>
+        <form method="post">{% for p in plans %}
+        <button name="plan" value="{{ p }}" style="padding:12px 18px;margin:4px">{{ p }}</button>{% endfor %}</form>''',
+        current=user.plan_tier, plans=plans)
+
 
 @app.route('/admin/sendwave')
 @admin_required
