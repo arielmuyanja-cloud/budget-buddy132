@@ -17,7 +17,8 @@ def _totals(user_id):
     verified = sum(float(d.savings_monthly or 0) for d in active if d.risk_rating == "LOW" and d.status == "Verified")
     under_review = sum(float(d.savings_monthly or 0) for d in active if d.risk_rating in ("UNKNOWN", "MEDIUM"))
     rejected = sum(float(d.savings_monthly or 0) for d in decisions if d.risk_rating == "HIGH" or d.status == "Rejected")
-    current = sum(float(c["amount"] or 0) for c in recurring_candidates(user_id) if c["is_known"])
+    from vendor_intelligence import build_subscription_report  # same figure as the dashboard
+    current = sum(r["amount"] for r in build_subscription_report(Transaction.query.filter_by(user_id=user_id).all()))
     return {
         "current_monthly": round(current, 2),
         "simulated_monthly": round(max(0, current - potential), 2),

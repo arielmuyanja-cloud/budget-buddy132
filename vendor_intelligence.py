@@ -19,6 +19,7 @@ import re
 import difflib
 from collections import defaultdict
 from statistics import median
+from datetime import date
 
 # --- Noise commonly found in bank/card statement descriptions, stripped
 # before we try to recognize the vendor underneath it ---
@@ -260,3 +261,61 @@ def suggest_client_split(vendor_key, transactions, clients):
                 for c in clients]
 
     return []
+
+
+# Prices below were checked on this date. Re-check before changing it.
+PRICES_CHECKED = "26 Dec 2026"
+VENDOR_DB["asana"] = {"display_name": "Asana", "aliases": ["asana"], "category": "Productivity",
+                      "typical_price": None, "alternatives": []}
+_ws = ("Google Workspace ({})", "from $7/user/mo billed yearly")
+_cu = ("ClickUp Free", "$0", "only 60 MB storage, and moving projects takes time")
+for _key, (_name, _price, _lose) in {
+    "hubspot": ("Close", "$35/user/mo billed yearly, $49 monthly", "it is a sales CRM, so check which HubSpot marketing tools you use"),
+    "adobe": ("Affinity", "free, AI features need Canva Pro", "no video tools, and test your Adobe files first"),
+    "figma": ("Penpot", "free, or Unlimited at $7/user/mo", "test file import and plugins first"),
+    "notion": _cu, "asana": _cu,
+    "slack": (_ws[0].format("Chat"), _ws[1], "Slack history and integrations; saves only if you already pay for Workspace"),
+    "zoom": (_ws[0].format("Meet"), _ws[1], "Starter caps meetings at 100 people"),
+    "dropbox": (_ws[0].format("Drive"), _ws[1], "Starter gives 30 GB pooled per user"),
+}.items():
+    VENDOR_DB[_key]["alternatives"] = [{"name": _name, "price": _price, "note": _lose}]
+VENDOR_DB["semrush"]["alternatives"] = VENDOR_DB["ahrefs"]["alternatives"] = []  # overlap flag covers these
+for _info in VENDOR_DB.values():
+    for _a in _info["alternatives"]:
+        _a.pop("est_savings_pct", None)
+        _a.setdefault("price", "price not checked")
+
+
+def find_savings_flags(transactions, verifications=None):
+    """Specific things worth checking. Only these count toward the savings box."""
+    spend = [t for t in transactions if t.type == "EXPENSE"]
+    rows = {r["vendor_key"]: r for r in build_subscription_report(spend, verifications)
+            if r["verified_status"] != "CANCELLED"}
+    charges = defaultdict(list)
+    for t in spend:
+        m = match_vendor(t.description)
+        if m and m[0] in rows:
+            charges[m[0]].append(t)
+    flags = []
+
+    def add(title, detail, monthly=0, once=0):
+        flags.append({"title": title, "detail": detail, "monthly": monthly, "once": once})
+
+    for a, b in [("semrush", "ahrefs"), ("google_workspace", "slack"),
+                 ("google_workspace", "zoom"), ("google_workspace", "dropbox")]:
+        if a in rows and b in rows:
+            amount = min(rows[a]["amount"], rows[b]["amount"]) if a == "semrush" else rows[b]["amount"]
+            add(f"{rows[a]['name']} and {rows[b]['name']} may overlap", "Keep one if it covers what you use.", monthly=amount)
+    day = lambda t: date.fromisoformat(str(t.date)[:10])
+    for key, items in charges.items():
+        items.sort(key=day)
+        name = rows[key]["name"]
+        for x, y in zip(items, items[1:]):
+            if abs(x.amount - y.amount) < 0.01 and (day(y) - day(x)).days <= 3:
+                add(f"Possible double charge: {name}", f"{y.amount:,.2f} on {day(x)} and again on {day(y)}.", once=y.amount)
+        months = sorted({str(t.date)[:7] for t in items})
+        if len(months) > 1:
+            last, prev = [[t for t in items if str(t.date)[:7] == m][-1].amount for m in (months[-1], months[-2])]
+            if last > prev * 1.01:
+                add(f"Price rise: {name}", f"{prev:,.2f} to {last:,.2f}. Check seats and plan.")
+    return flags

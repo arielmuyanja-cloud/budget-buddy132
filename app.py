@@ -1831,7 +1831,8 @@ def rebilling():
     clients = Client.query.filter_by(user_id=user_id).all()
     transactions = Transaction.query.filter_by(user_id=user_id).all()
     verifications = {v.vendor_key: v for v in VendorVerification.query.filter_by(user_id=user_id).all()}
-    subscriptions = build_subscription_report(transactions, verifications)
+    subscriptions = [s for s in build_subscription_report(transactions, verifications)
+                     if s['verified_status'] != 'CANCELLED']
 
     if request.method == 'POST':
         vendor_key = request.form.get('vendor_key', '')
@@ -1840,6 +1841,11 @@ def rebilling():
             return redirect(url_for('rebilling'))
 
         ClientAllocation.query.filter_by(user_id=user_id, vendor_key=vendor_key).delete()
+        if request.form.get('skip') and clients:  # 0% row marks "don't re-bill"
+            db.session.add(ClientAllocation(user_id=user_id, vendor_key=vendor_key, client_id=clients[0].id, share_pct=0))
+            db.session.commit()
+            return redirect(url_for('rebilling'))
+
         total_pct = 0.0
         for c in clients:
             pct_raw = request.form.get(f'pct_{c.id}', '').strip()
@@ -1870,15 +1876,17 @@ def rebilling():
     for s in subscriptions:
         vkey = s['vendor_key']
         existing_allocs = alloc_by_vendor.get(vkey, [])
+        saved = {a.client_id: a.share_pct for a in existing_allocs if a.share_pct}
+        skipped = bool(existing_allocs) and not saved
         if existing_allocs:
             splits = [{
                 "client_name": client_by_id.get(a.client_id).name if client_by_id.get(a.client_id) else "Unknown client",
                 "pct": a.share_pct,
                 "owed": round(s['amount'] * (a.share_pct / 100.0), 2),
                 "confirmed": True,
-            } for a in existing_allocs]
+            } for a in existing_allocs if a.share_pct]
         else:
-            suggestions = suggest_client_split(vkey, transactions, clients)
+            suggestions = suggest_client_split(vkey, transactions, [])  # no even split by default
             splits = [{
                 "client_name": sug['client_name'],
                 "pct": sug['suggested_pct'],
@@ -1886,7 +1894,7 @@ def rebilling():
                 "confirmed": False,
                 "evidence": sug['evidence'],
             } for sug in suggestions]
-        rebilling_rows.append({**s, "splits": splits, "has_confirmed_split": bool(existing_allocs)})
+        rebilling_rows.append({**s, "splits": splits, "has_confirmed_split": bool(saved), "saved": saved, "skipped": skipped})
 
     client_totals = defaultdict(float)
     for row in rebilling_rows:
@@ -1901,6 +1909,32 @@ def rebilling():
         rebilling_rows=rebilling_rows,
         client_totals=dict(client_totals),
     )
+
+@app.route('/rebilling/statement/<int:client_id>')
+@login_required
+@pro_required
+def rebilling_statement(client_id):
+    uid = session['user_id']
+    client = Client.query.filter_by(id=client_id, user_id=uid).first_or_404()
+    checked = {v.vendor_key: v for v in VendorVerification.query.filter_by(user_id=uid)}
+    rows = {s['vendor_key']: s for s in build_subscription_report(Transaction.query.filter_by(user_id=uid).all(), checked)
+            if s['verified_status'] != 'CANCELLED'}
+    cur = User.query.get(uid).currency or 'USD'
+    name = "'" + client.name if client.name[:1] in "=+-@" else client.name
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Software re-billing statement", name])
+    w.writerow(["Tool", f"Typical monthly cost ({cur})", "Client share %", f"Amount ({cur})"])
+    total = 0
+    for a in ClientAllocation.query.filter_by(user_id=uid, client_id=client.id):
+        s = rows.get(a.vendor_key)
+        if s and a.share_pct:
+            owed = round(s['amount'] * a.share_pct / 100, 2)
+            total += owed
+            w.writerow([s['name'], f"{s['amount']:.2f}", f"{a.share_pct:g}", f"{owed:.2f}"])
+    w.writerow(["Total", "", "", f"{total:.2f}"])
+    return Response(out.getvalue(), mimetype='text/csv',
+                    headers={'Content-Disposition': f'attachment; filename=statement-{client.id}.csv'})
 
 @app.route('/upload-statements', methods=['POST'])
 @login_required
@@ -2617,6 +2651,14 @@ def reset_admin_password_from_env():
         logger.exception("Admin password reset failed")
 
 reset_admin_password_from_env()
+
+
+def savings_flags(user_id):
+    from vendor_intelligence import find_savings_flags
+    checked = {v.vendor_key: v for v in VendorVerification.query.filter_by(user_id=user_id)}
+    return find_savings_flags(Transaction.query.filter_by(user_id=user_id).all(), checked)
+
+app.jinja_env.globals['savings_flags'] = savings_flags
 
 
 if __name__ == '__main__':
