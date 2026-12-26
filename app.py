@@ -880,6 +880,17 @@ def apply_auto_rules(user_id, description, default_cat="General"):
 # for the length of one request. Session cookie tracks how many free
 # audits a browser has used so the offer doesn't repeat forever.
 GUEST_AUDIT_LIMIT = 3
+
+def charges_are_positive(text):
+    pos = neg = 0
+    for row in csv.DictReader(io.StringIO(text, newline="")):
+        for k, v in row.items():
+            if k and normalize_csv_header(k) in ("amount", "transaction amount", "value", "total", "transaction_amount", "net amount"):
+                n = parse_money(str(v or ""))
+                if n:
+                    pos += n > 0
+                    neg += n < 0
+    return pos >= neg
 GUEST_AUDIT_MAX_ROWS = 500
 
 class GuestTransaction:
@@ -910,6 +921,7 @@ def parse_guest_csv(raw_bytes):
     if text is None:
         text = raw_bytes.decode("utf-8", errors="replace")
 
+    charges_positive = charges_are_positive(text)
     stream = io.StringIO(text, newline="")
     csv_reader = csv.DictReader(stream)
     if not csv_reader.fieldnames:
@@ -1010,7 +1022,7 @@ def parse_guest_csv(raw_bytes):
                 elif explicit_type_val in ["debit", "expense", "withdrawal", "payment", "charge"]:
                     tx_type = "EXPENSE"
                 else:
-                    tx_type = "INCOME" if amount > 0 else "EXPENSE"
+                    tx_type = "EXPENSE" if (amount > 0) == charges_positive else "INCOME"
 
             client_tag = None
             for cl_field in CLIENT_FIELDS:
@@ -1470,6 +1482,7 @@ def import_csv():
         if text is None:
             text = raw_bytes.decode("utf-8", errors="replace")
 
+        charges_positive = charges_are_positive(text)
         stream = io.StringIO(text, newline="")
         csv_reader = csv.DictReader(stream)
 
@@ -1586,7 +1599,7 @@ def import_csv():
                     elif explicit_type_val in ["debit", "expense", "withdrawal", "payment", "charge"]:
                         tx_type = "EXPENSE"
                     else:
-                        tx_type = "INCOME" if amount > 0 else "EXPENSE"
+                        tx_type = "EXPENSE" if (amount > 0) == charges_positive else "INCOME"
 
                 final_amount = abs(float(amount))
 
@@ -1706,6 +1719,7 @@ def try_audit():
             'try_audit_results.html',
             detected_subs=detected_subs,
             total_waste=total_waste,
+            period=date_range(transactions),
             imported_count=imported_count,
             skipped_count=skipped_count,
             audits_remaining=audits_remaining_after,
@@ -1717,6 +1731,24 @@ def try_audit():
         logger.exception(f"Guest audit failed: {e}")
         flash("Failed to process that CSV file.", "danger")
         return redirect(url_for('try_audit'))
+
+def date_range(transactions):
+    dates = sorted(str(t.date)[:10] for t in transactions)
+    return f"{dates[0]} to {dates[-1]}" if dates else ""
+
+@app.route('/sample-audit')
+def sample_audit():
+    """Fake data through the real parser. Saves nothing, uses no free audit."""
+    charges = [("Slack", 87.50), ("Zoom", 159.90), ("Adobe Creative Cloud", 359.96), ("Semrush", 249.95),
+               ("Figma", 75.00), ("Canva", 30.00), ("Notion", 96.00), ("HubSpot", 450.00)]
+    lines = ["Date,Vendor,Amount"] + [f"2026-{m:02d}-05,{name},{amt}" for m in (9, 10, 11) for name, amt in charges]
+    transactions, imported, skipped = parse_guest_csv("\n".join(lines).encode())
+    subs = build_subscription_report(transactions)
+    return render_template('try_audit_results.html', sample=True, detected_subs=subs,
+                           total_waste=sum(x['amount'] for x in subs), period=date_range(transactions),
+                           imported_count=imported, skipped_count=skipped, out_of_audits=False,
+                           audits_remaining=max(0, GUEST_AUDIT_LIMIT - session.get('guest_audits_used', 0)),
+                           audit_limit=GUEST_AUDIT_LIMIT)
 
 # --- VENDOR VERIFICATION (agency-confirmed confidence tier) ---
 @app.route('/vendor/<vendor_key>/verify', methods=['POST'])
@@ -2122,25 +2154,6 @@ def scanner():
     return render_template('statement_scanner.html')
 
 # --- BILLING & CHECKOUT (PADDLE & FLUTTERWAVE) ---
-@app.route('/debug-registration')
-def debug_registration():
-    import traceback
-    output = []
-    try:
-        from profit_simulator import register_profit_simulator
-        register_profit_simulator(app)
-        output.append("profit_simulator: registered OK (or was already registered)")
-    except Exception:
-        output.append("profit_simulator FAILED:\n" + traceback.format_exc())
-    try:
-        from workspace import register_workspace
-        register_workspace(app)
-        output.append("workspace: registered OK (or was already registered)")
-    except Exception:
-        output.append("workspace FAILED:\n" + traceback.format_exc())
-    return "<pre style='white-space:pre-wrap;font-size:13px'>" + "\n\n".join(output) + "</pre>"
-
-
 @app.route('/pricing')
 def pricing():
     return render_template('pricing.html')
