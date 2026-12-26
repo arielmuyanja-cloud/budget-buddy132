@@ -2415,6 +2415,45 @@ def admin_plan():
         current=user.plan_tier, plans=plans)
 
 
+@app.route('/admin/delete-accounts', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def admin_delete_accounts():
+    """Delete every account except the logged-in admin's. Irreversible."""
+    import secrets
+    me = session['user_id']
+    msg = ""
+    if request.method == 'POST':
+        token = session.pop('delete_token', None)
+        if token and request.form.get('token') == token and request.form.get('confirm') == "DELETE":
+            try:
+                for table in reversed(db.metadata.sorted_tables):
+                    for fk in table.foreign_keys:
+                        if fk.column.table.name == User.__tablename__ and table.name != User.__tablename__:
+                            db.session.execute(table.delete().where(fk.parent != me))
+                count = User.query.filter(User.id != me).delete()
+                db.session.commit()
+                msg = f"Deleted {count} account(s)."
+            except Exception:
+                db.session.rollback()
+                app.logger.exception("delete accounts failed")
+                msg = "Failed, nothing was deleted. Check the Render logs."
+        else:
+            msg = "Nothing deleted. Type DELETE exactly."
+    session['delete_token'] = secrets.token_hex(16)
+    others = User.query.filter(User.id != me).all()
+    return render_template_string(
+        '''<meta name="viewport" content="width=device-width, initial-scale=1">
+        <body style="font-family:sans-serif;background:#111;color:#eee;padding:24px">
+        <h2>Delete accounts</h2><p><b>{{ msg }}</b></p>
+        <p>{{ others|length }} account(s) will be permanently deleted with all their data. Yours is kept.</p>
+        <ul>{% for u in others %}<li>{{ u.email }} ({{ u.plan_tier }})</li>{% endfor %}</ul>
+        <form method="post"><input type="hidden" name="token" value="{{ token }}">
+        <input name="confirm" placeholder="Type DELETE" autocomplete="off" style="padding:10px">
+        <button style="padding:10px 16px;background:#b91c1c;color:#fff;border:0">Delete them</button></form>''',
+        msg=msg, others=others, token=session['delete_token'])
+
+
 @app.route('/admin/sendwave')
 @admin_required
 def admin_sendwave():
@@ -2512,6 +2551,26 @@ def _register_optional_modules():
 
 if __name__ != '__main__':
     _register_optional_modules()
+
+# One-off recovery: set ADMIN_RESET_PASSWORD in Render, deploy, log in, then delete it.
+def reset_admin_password_from_env():
+    new_pw = os.environ.get("ADMIN_RESET_PASSWORD", "")
+    if len(new_pw) < 8:
+        return
+    try:
+        with app.app_context():
+            user = User.query.filter_by(email=ADMIN_EMAIL.lower()).first()
+            if user:
+                user.password_hash = generate_password_hash(new_pw, method='scrypt')
+                db.session.commit()
+                logger.warning("Admin password reset. Remove ADMIN_RESET_PASSWORD now.")
+            else:
+                logger.warning("No account uses ADMIN_EMAIL, nothing reset.")
+    except Exception:
+        logger.exception("Admin password reset failed")
+
+reset_admin_password_from_env()
+
 
 if __name__ == '__main__':
     # Running `python app.py` directly: import via workspace_app so modules
